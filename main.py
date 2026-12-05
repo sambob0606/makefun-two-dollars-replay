@@ -338,6 +338,18 @@ class Bot:
             if state:
                 equity += position["token_amount"] * state.last_price // SCALE
         self.peak_equity = max(self.peak_equity, equity)
+        # Drawdown guardrail is 50%: as peak-to-trough drawdown grows,
+        # shrink new risk so a losing streak cannot breach it. Once the
+        # 20 round trips are done, stop opening entirely past 25%
+        # drawdown; before that, only minimum-size completion trades
+        # are allowed past 35% drawdown.
+        drawdown_bps = (
+            (self.peak_equity - equity) * 10_000 // self.peak_equity
+            if self.peak_equity > 0
+            else 0
+        )
+        if drawdown_bps >= 2500 and self.round_trips >= TARGET_ROUND_TRIPS:
+            return orders
         if equity < self.start_cash * 94 // 100 and self.round_trips >= TARGET_ROUND_TRIPS:
             return orders
         candidates = []
@@ -369,6 +381,12 @@ class Bot:
                 base += 60_000_000
             if equity < self.start_cash * 97 // 100:
                 base //= 2
+            if drawdown_bps >= 1500:
+                base //= 2
+            if drawdown_bps >= 3500:
+                # Deep drawdown: only a minimum-size trade to finish
+                # the round-trip count, never a full-size position.
+                base = 12_000_000
             amount = min(base, cap)
             if amount < 12_000_000:
                 continue
